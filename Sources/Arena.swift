@@ -1,0 +1,315 @@
+import SwiftUI
+import ApplicationServices
+import UniformTypeIdentifiers
+
+@MainActor final class Arena: ObservableObject {
+    @Published var game=Match()
+    @Published var automatic=true
+    @Published var allowPaste=true
+    @Published var assist=false
+    var scoreRetries=0
+    @Published var note="先在两个应用各开一个空白对话，选择模型并保留窗口。"
+    @Published var ticket:Ticket?
+    @Published var running=false
+    @Published var finished=false
+    @Published var manual=""
+    @Published var expanded=false
+    @Published var sent=false
+    @Published var saveNote=""
+    @Published var badScore=false
+    var deferred:Ticket?
+    var job:Task<Void,Never>?
+    var previous=[Player:String]()
+    var pinned=[Player:AXUIElement]()
+    func inspect() {
+        if !AXIsProcessTrusted(){note="后台接力需要辅助功能权限。可在系统设置 → 隐私与安全性 → 辅助功能中添加「辩论场」，或关闭后台接力。";return}
+        note=Player.debaters.map{p in
+            do {let a=try Panel(p);try a.check(p,nil);return p.rawValue+" 已识别空白对话"}
+            catch{return error.localizedDescription}
+        }.joined(separator:"  ·  ")
+    }
+    func begin() {
+        guard !running,!finished,!badScore else{return}
+        saveNote=""
+        if ticket==nil {ticket=game.request();sent=false;manual=""}
+        guard let t=ticket else{return}
+        expanded = !automatic
+        if !automatic {note=sent ? "已提交过请求，请核对 "+t.player.rawValue+" 的回复，勿重复发送。" : "请把提示发给 "+t.player.rawValue+"，再粘贴回复。";return}
+        running=true
+        job=Task {
+            do {
+                try Task.checkCancellation()
+                if t.player == .gpt {
+                    note="GPT 正在通过 ChatGPT 自带的 Codex 评审已完成的轮次…"
+                    let result=try await Summary.run(t)
+                    try Task.checkCancellation()
+                    guard ticket?.tag==t.tag else{return}
+                    accept(result);return
+                }
+                if !sent {
+                    try Task.checkCancellation()
+                    note="正在检查 "+t.player.rawValue+" 的对话与草稿…"
+                    if game.speeches.isEmpty && previous.isEmpty && pinned.count<2 {
+                        for p in Player.debaters {
+                            for attempt in 0...3 {
+                                do {
+                                    let a=try Panel(p);try a.check(p,nil);pinned[p]=a.win;break
+                                }catch{
+                                    if attempt==3 {throw error}
+                                    try await Task.sleep(nanoseconds:500_000_000)
+                                }
+                            }
+                        }
+                    }
+                    if pinned[t.player]==nil {
+                        let a=try Panel(t.player);try a.check(t.player,previous[t.player]);pinned[t.player]=a.win
+                    }
+                    let bound=try await deliver(t,previous:previous[t.player],pinned:pinned[t.player],allowPaste:allowPaste,assist:assist){self.sent=true}
+                    try Task.checkCancellation()
+                    pinned[t.player]=bound
+                }
+                // Submit both independent notices before collecting the two replies.
+                if game.verdict != nil && game.reactions.isEmpty && deferred==nil && t.player==game.pro {
+                    deferred=t;ticket=game.request(for:game.pro.opponent);sent=false
+                    running=false;manual="";begin();return
+                }
+                note="等待 "+t.player.rawValue+" 的完整回复…"
+                var last="",same=0,unavailable=0
+                for _ in 0..<240 {
+                    try await Task.sleep(nanoseconds:1_200_000_000)
+                    let view:Panel
+                    do{view=try Panel(t.player);unavailable=0}
+                    catch{
+                        unavailable+=1;last="";same=0
+                        if unavailable>=10 {throw error}
+                        continue
+                    }
+                    if let w=pinned[t.player],!CFEqual(w,view.win){throw Issue("窗口已更换，已暂停读取。")}
+                    guard !view.busy,view.field.value.isEmpty else {last="";same=0;continue}
+                    let marked=t.answer(view.transcript)
+                    guard let body=marked ?? t.completedText(view.rows) else {last="";same=0;continue}
+                    same = body==last ? same+1 : 1
+                    if same >= (marked==nil ? 3 : 2) {
+                        try Task.checkCancellation()
+                        accept(body);return
+                    }
+                    last=body
+                }
+                throw Issue("未确认完整回复。保留当前进度，点继续读取，不会重新发送。")
+            } catch {
+                guard !Task.isCancelled else{return}
+                running=false;expanded=false;note=error.localizedDescription
+            }
+        }
+    }
+    func changeHost(_ host:Player){
+        guard game.judging,!running,!finished else{return}
+        scoreRetries=0;badScore=false;game.host=host;ticket=game.request();sent=false;manual="";expanded = !automatic
+        note="已切换评委。点击继续提交完整记录。"
+    }
+    func pause() {
+        job?.cancel();running=false;note="已暂停接力。已提交的请求可能仍在桌面应用中生成。"
+    }
+    func accept(_ text:String) {
+        guard let t=ticket else{return}
+        previous[t.player]=t.tag
+        var heading=game.title, body=text
+        if game.judging {
+            guard let score=Verdict(text) else {
+                if automatic && scoreRetries<1 {
+                    scoreRetries+=1;running=false;ticket=nil;sent=false;begin();return
+                }
+                running=false;expanded = !automatic;manual=text;badScore=true
+                note="评分格式有误，未通知辩手。前两行分别写正方：逻辑,反驳,论据,表达 和反方对应分数（上限 30,30,25,15），第三行写点评。"
+                return
+            }
+            game.verdict=score
+            body=game.announcement
+            if game.early {body="提前评审，仅计前 \(game.speeches.count/2) 个完整轮次。\n"+body}
+        } else if game.verdict != nil {
+            guard !game.reactions.contains(t.player) else {return}
+            game.reactions.append(t.player)
+            heading=(t.player==game.pro ? "正方" : "反方")+" · 赛后回应"
+        }
+        game.speeches.append(Speech(title:heading,player:t.player,text:body))
+        running=false;ticket=nil;sent=false;manual="";expanded=false;badScore=false
+        if game.reactions.count==2 {
+            finished=true;note="两位辩手都已回应，完整记录可导出。";return
+        }
+        if game.verdict != nil {
+            let next=deferred ?? game.request(for:game.reactions.contains(game.pro) ? game.pro.opponent : game.pro)
+            sent = deferred != nil
+            deferred=nil;ticket=next
+        }
+        begin()
+    }
+    func fetchPreview(){
+        guard let t=ticket,t.player == .deep,!running else{return}
+        do {
+            let v=try Panel(.deep)
+            guard !v.busy,v.field.value.isEmpty else {throw Issue("请等 DeepSeek 完成回复，并确认输入框为空。")}
+            if let w=pinned[.deep],!CFEqual(w,v.win){throw Issue("窗口已经更换，请手动核对。")}
+            guard let candidate=t.answer(v.transcript) ?? deepPreview(v.rows,tag:t.tag) else {throw Issue("无法唯一确认本轮回复，请先检查 DeepSeek 会话。")}
+            manual=candidate;note="已读入候选发言，核对后点「采用回复」。"
+        }catch{note=error.localizedDescription}
+    }
+    func submitManual(){
+        guard let t=ticket,!running else{return}
+        let raw=manual.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !raw.isEmpty,raw.count<=2000,!raw.contains("【材料开始】") else {note="请只粘贴回复正文，限 2000 字。";return}
+        if let body=t.answer(raw){accept(body)}
+        else if raw.contains("BEGIN") || raw.contains("END"){note="编号不匹配，请核对本次回复或仅粘贴正文。"}
+        else {accept(raw)}
+    }
+    func finish(){
+        guard game.debating,game.speeches.count>=2 else{return}
+        pause();ticket=nil;game.early=true;begin()
+    }
+    func reset(){
+        job?.cancel();ticket=nil;manual="";running=false;finished=false;sent=false
+        scoreRetries=0;badScore=false;deferred=nil;game.verdict=nil;game.reactions=[];game.speeches=[];game.early=false;previous=[:];pinned=[:];expanded=false
+        note="下一场请在两个应用重新新建空白对话。";saveNote=""
+    }
+    func copy(){
+        guard let t=ticket else{return}
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(t.prompt,forType:.string)
+        note="已复制提示。先检查是否已有同一草稿或回复，请勿重复发送。"
+    }
+    func save(){
+        let panel=NSSavePanel();panel.nameFieldStringValue="辩论记录.txt";panel.allowedContentTypes=[.plainText]
+        let record=game.record
+        if panel.runModal() == .OK,let url=panel.url{
+            do{try record.write(to:url,atomically:true,encoding:.utf8);saveNote="已保存 "+url.lastPathComponent}
+            catch{saveNote=error.localizedDescription}
+        }
+    }
+}
+struct Room:View{
+    @StateObject var a=Arena()
+    @State var confirm=false
+    let green=Color(red:0.12,green:0.46,blue:0.39)
+    let warm=Color(red:0.76,green:0.30,blue:0.14)
+    var setup:some View{
+        VStack(alignment:.leading,spacing:13){
+            HStack{
+                TextField("输入辩题",text:$a.game.topic).font(.title2.bold()).textFieldStyle(.plain)
+                Button("换题"){a.game.topic=["人生应该有明确的目标吗？","猫比狗更适合做室友吗？","人类应该主动联系外星文明吗？","游戏无限读档会更好玩吗？"].filter{$0 != a.game.topic}.randomElement()!}
+            }
+            HStack{
+                Picker("正方",selection:$a.game.pro){ForEach(Player.debaters,id:\.self){Text($0.rawValue)}}.frame(width:194)
+                Text("反方  "+a.game.pro.opponent.rawValue).foregroundStyle(warm)
+                Spacer()
+                Picker("评委",selection:$a.game.host){ForEach(Player.allCases,id:\.self){Text($0.rawValue)}}.frame(width:194)
+                Stepper("\(a.game.rounds) 轮",value:$a.game.rounds,in:1...50).fixedSize()
+            }
+        }.disabled(a.ticket != nil || a.finished)
+    }
+    var controls:some View{
+        HStack{
+            if a.ticket == nil && !a.finished {
+                Button("检查连接"){a.inspect()}
+                Button("开始辩论"){a.begin()}.buttonStyle(.borderedProminent).disabled(a.game.topic.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || a.game.topic.count>160)
+            }else if a.running {
+                Button("暂停接力"){a.pause()}
+            }else if !a.finished {
+                if a.automatic && !a.badScore && !a.sent && a.ticket?.player == .deep && !a.allowPaste {
+                    Button("开启自动粘贴并重试"){a.allowPaste=true;a.begin()}
+                }
+                if a.badScore {Button("重新请评委打分"){a.changeHost(a.game.host);a.begin()}}
+                else if a.automatic {Button(a.sent ? "继续读取" : "继续"){a.begin()}.buttonStyle(.borderedProminent)}
+                Button(a.expanded ? "收起备用操作" : "备用操作"){a.expanded.toggle()}
+            }
+            if a.game.speeches.count >= 2 && a.game.debating && !a.finished {Button("提前评审"){a.finish()}}
+            Spacer()
+            if !a.game.speeches.isEmpty {Button("导出记录"){a.save()}}
+            if a.ticket != nil || a.finished {Button("新一场"){confirm=true}}
+        }
+    }
+    var relay:some View{
+        VStack(alignment:.leading){
+            HStack{
+                Text("手动接力 · "+(a.ticket?.player.rawValue ?? "")).bold()
+                Button("复制本轮提示"){a.copy()}
+                if a.automatic && !a.badScore && !a.sent && a.ticket?.player != .gpt { Button("已手动发送，读取回复"){a.sent=true;a.begin()} }
+                Spacer()
+                if a.ticket?.player == .deep {Button("读入回复"){a.fetchPreview()}.disabled(!a.manual.isEmpty)}
+                Button("采用回复"){a.submitManual()}.disabled(a.manual.isEmpty)
+            }
+            Text("DeepSeek 可点「读入回复」预览。也可手动粘贴本次回答。").font(.callout)
+            TextEditor(text:$a.manual).frame(height:65).border(Color.secondary.opacity(0.35))
+        }.padding(12).background(.orange.opacity(0.09),in:RoundedRectangle(cornerRadius:12))
+    }
+    var feed:some View{
+        ScrollViewReader{proxy in
+            ScrollView{
+                VStack(alignment:.leading,spacing:14){
+                    if a.game.speeches.isEmpty {
+                        VStack(spacing:12){
+                            Text("VS").font(.system(size:42,weight:.heavy,design:.serif)).foregroundStyle(.secondary)
+                            Text("开始后自动交替发言、评分、通知赛果并收回两份感言。")
+                            Text("若允许短暂切窗，程序会在后台投递失败后尝试切换到辩手窗口，再返回原应用。").font(.callout).foregroundStyle(.secondary)
+                            if a.game.host != .gpt { Text("当前评委也参与辩论。选 GPT 可由第三方评审。").font(.callout).foregroundStyle(.secondary) }
+                            Text("请使用纯聊天模式，关闭不需要的工具。辩题与发言会提交给所选服务，消耗账号额度。").font(.callout).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity).padding(.top,26)
+                    }
+                    ForEach(a.game.speeches){s in
+                        let ink=s.title=="评委总结与评分" ? Color.indigo : s.player==a.game.pro ? green : warm
+                        VStack(alignment:.leading,spacing:9){
+                            Text(s.title+"   /   "+s.player.rawValue).font(.headline).foregroundStyle(ink)
+                            Text(s.text).font(.body).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(ink.opacity(0.08),in:RoundedRectangle(cornerRadius:12)).id(s.id)
+                    }
+                }
+            }.onChange(of:a.game.speeches.count){_,_ in if let id=a.game.speeches.last?.id{proxy.scrollTo(id,anchor:.bottom)}}
+        }
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:14){
+            HStack{
+                Text("辩论场").font(.largeTitle.bold())
+                Text("2.3  /  桌面版").foregroundStyle(.secondary)
+                Spacer()
+                Toggle("自动接力",isOn:$a.automatic).toggleStyle(.switch).disabled(a.running || a.finished).onChange(of:a.automatic){_,v in if !v {a.expanded=true}}
+            }
+            Divider()
+            setup
+            HStack {
+                Toggle("DeepSeek 自动粘贴",isOn:$a.allowPaste).disabled(a.running || a.finished)
+                Toggle("后台失败时允许短暂切窗",isOn:$a.assist).disabled(a.running || a.finished || !a.automatic)
+                Spacer()
+                if a.game.judging && !a.running && !a.finished {
+                    Menu("改用其他评委"){
+                        ForEach(Player.allCases.filter{$0 != a.game.host},id:\.self){p in Button(p.rawValue){a.changeHost(p)}}
+                    }.fixedSize()
+                }
+            }
+            if a.game.host == .gpt && a.game.verdict == nil {
+                Text("GPT 评审将通过 ChatGPT 自带的 Codex 提交完整轮次的记录，使用 Codex 额度。").font(.callout).foregroundStyle(.secondary)
+            }
+            if let v=a.game.verdict {
+                HStack {
+                    Text("正方   "+String(v.left)+" / 100").foregroundStyle(green)
+                    Spacer()
+                    Text(v.result).foregroundStyle(Color.indigo)
+                    Spacer()
+                    Text("反方   "+String(v.right)+" / 100").foregroundStyle(warm)
+                }.font(.title3.bold()).monospacedDigit().padding(12).background(Color.indigo.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
+            } else {
+                ProgressView(value:Double(a.game.speeches.count),total:Double(a.game.rounds*2))
+                Text("逻辑 30  ·  反驳 30  ·  论据 25  ·  表达 15     同分依次比较各项，全部相同则平局。提前评审只计完整轮次。").font(.caption).foregroundStyle(.secondary)
+            }
+            if let t=a.ticket {Text((a.game.verdict == nil ? a.game.title : (a.sent ? "读取赛后回应" : "通知赛果"))+"   ·   "+t.player.rawValue+"   ·   "+t.tag).font(.headline)}
+            Text(a.note).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            controls
+            if a.expanded && !a.running && a.ticket != nil {relay}
+            feed
+            Text(a.saveNote.isEmpty ? "DeepSeek 自动粘贴会临时使用剪贴板并尝试恢复。暂停可阻止后续接力，关闭前请导出记录。" : a.saveNote).font(.caption).foregroundStyle(.secondary)
+        }.padding(24).frame(minWidth:820,minHeight:665).tint(green)
+        .onDisappear{a.pause()}
+        .alert("清空本场记录？",isPresented:$confirm){Button("取消",role:.cancel){};Button("新一场",role:.destructive){a.reset()}}message:{Text("未导出的内容将丢失。此操作不会删除两个应用中的聊天。")}
+    }
+}
+@main struct Debate:App{
+    var body:some Scene{Window("辩论场 2.3",id:"arena"){Room()}.defaultSize(width:910,height:760)}
+}

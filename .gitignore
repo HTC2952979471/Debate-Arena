@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+*.app/
+*.zip
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+.env
+.env.*
+*.log
+辩论记录*.txt
