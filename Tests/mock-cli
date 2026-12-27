@@ -1,0 +1,9 @@
+#!/bin/sh
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
+[ "$1" = exec ] || exit 4
+while [ "$#" -gt 0 ]; do
+ if [ "$1" = --output-last-message ]; then shift; out=$1; fi
+ shift
+done
+grep -q '发言2' || exit 8
+printf "正方：26,28,21,13\n反方：28,24,20,14\n双方各有亮点，反驳拉开差距。" > "$out"
