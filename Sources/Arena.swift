@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
     @Published var allowPaste=true
     @Published var assist=false
     var scoreRetries=0
+    var replyLabel:String?
     @Published var note="先在两个应用各开一个空白对话，选择模型并保留窗口。"
     @Published var ticket:Ticket?
     @Published var running=false
@@ -59,6 +60,7 @@ import UniformTypeIdentifiers
             }
         }
         saveNote=""
+        replyLabel=nil
         if ticket==nil {ticket=game.request();sent=false;manual=""}
         guard let t=ticket else{return}
         expanded = !automatic
@@ -72,7 +74,16 @@ import UniformTypeIdentifiers
                     note="正在请求 "+t.player.rawValue+" · "+endpoint.label+"…"
                     let text:String
                     if endpoint.service == .codex {text=try await Summary.run(t)}
-                    else {text=try await endpoint.run(t)}
+                    else {
+                        let (answer,actual)=try await endpoint.run(t){self.note=$0}
+                        try Task.checkCancellation()
+                        guard ticket?.tag==t.tag else{return}
+                        text=answer
+                        if game.verdict==nil && actual != endpoint.label {
+                            game.labels[t.player]=actual+"（备用）"
+                        } else if game.verdict==nil {game.labels[t.player]=actual}
+                        if game.verdict != nil { replyLabel=actual == endpoint.label ? actual : actual+"（备用）" }
+                    }
                     try Task.checkCancellation()
                     guard ticket?.tag==t.tag else{return}
                     accept(t.answer(text) ?? text);return
@@ -169,7 +180,7 @@ import UniformTypeIdentifiers
             game.reactions.append(t.player)
             heading=(t.player==game.pro ? "正方" : "反方")+" · 赛后回应"
         }
-        game.speeches.append(Speech(title:heading,player:t.player,text:body,displayName:game.labels[t.player]))
+        game.speeches.append(Speech(title:heading,player:t.player,text:body,displayName:replyLabel ?? game.labels[t.player]))
         running=false;ticket=nil;sent=false;manual="";expanded=false;badScore=false
         if game.reactions.count==2 {
             finished=true;note="两位辩手都已回应，完整记录可导出。";return
@@ -234,12 +245,16 @@ struct EndpointEditor:View {
             }.pickerStyle(.segmented)
             if endpoint.service == .api {
                 TextField("接口基址（包含版本路径）",text:Binding(get:{endpoint.base},set:{ new in
-                    if new != endpoint.base {endpoint.key=""}
+                    if new != endpoint.base {endpoint.key="";endpoint.backup=""}
                     endpoint.base=new
                 }))
                 HStack{
                     TextField("模型 ID",text:$endpoint.model)
                     SecureField("API Key（按服务要求填写）",text:$endpoint.key)
+                }
+                TextField("备用模型 ID（可选，同一接口连续 503 后尝试一次）",text:$endpoint.backup)
+                if !endpoint.backup.isEmpty {
+                    Text("备用模型可能按不同价格计费。下次发言优先使用主模型。").font(.caption)
                 }
             }
         }.textFieldStyle(.roundedBorder)
@@ -253,7 +268,8 @@ struct ProviderSheet:View {
     var body:some View {
         VStack(alignment:.leading,spacing:13){
             Text("配置辩手与评委").font(.title.bold())
-            Text("可共用一个模型。每次发言单独请求，按角色传入比赛记录。")
+            Text("503 时自动重试 3 次。备用模型沿用同一接口与密钥，留空则不切换。")
+            ScrollView { VStack(alignment:.leading,spacing:10) {
             EndpointEditor(role:"正方",canShare:false,endpoint:$draft.first)
             Divider()
             EndpointEditor(role:"反方",canShare:true,endpoint:$draft.second)
@@ -261,6 +277,7 @@ struct ProviderSheet:View {
             EndpointEditor(role:"评委",canShare:true,endpoint:$draft.judge)
             Text("接口须兼容 OpenAI Chat Completions。填写服务商给出的基址，例如 https://api.example.com/v1，程序自动补齐 /chat/completions。仅向信任的服务提交内容。改地址会清除该项密钥。").font(.callout)
             Text("密钥只在当前进程中使用。API 可能计费。ChatGPT 选项要求已登录且内置兼容 Codex 的 Mac 客户端，会消耗 Codex 额度。").font(.callout).foregroundStyle(.secondary)
+            }}.frame(height:420)
             if !error.isEmpty {Text(error).foregroundStyle(.red)}
             HStack{
                 Button("清空配置"){draft=Connections();error=""}
@@ -270,7 +287,7 @@ struct ProviderSheet:View {
                     if a.automatic {
                         do{try draft.validate()}catch{self.error=error.localizedDescription;return}
                     }
-                    a.connections=draft;a.updateNames()
+                    a.connections=draft;if a.game.verdict==nil {a.updateNames()}
                     a.note="已应用角色配置。开始后会向所选服务发送辩题与比赛内容。"
                     dismiss()
                 }.buttonStyle(.borderedProminent)
@@ -371,7 +388,7 @@ struct Room:View{
         VStack(alignment:.leading,spacing:14){
             HStack{
                 Text("辩论场").font(.largeTitle.bold())
-                Text("2.4  /  桌面版").foregroundStyle(.secondary)
+                Text("2.4.1  /  桌面版").foregroundStyle(.secondary)
                 Spacer()
                 Picker("接入方式",selection:Binding(get:{a.game.universal},set:{a.setMode($0)})){
                     Text("桌面应用").tag(false)
@@ -429,5 +446,5 @@ struct Room:View{
     }
 }
 @main struct Debate:App{
-    var body:some Scene{Window("辩论场 2.4",id:"arena"){Room()}.defaultSize(width:910,height:760)}
+    var body:some Scene{Window("辩论场 2.4.1",id:"arena"){Room()}.defaultSize(width:910,height:760)}
 }

@@ -8,6 +8,7 @@ struct Endpoint {
     var base = ""
     var model = ""
     var key = ""
+    var backup = ""
     var label:String { service == .codex ? "ChatGPT · Codex" : (model.isEmpty ? "兼容 API" : model) }
 
     func request(_ text:String) throws -> URLRequest {
@@ -36,6 +37,7 @@ struct Endpoint {
         switch status {
         case 200..<300: break
         case 401,403:throw Issue("接口拒绝访问，请检查密钥和模型权限。")
+        case 503:throw Issue("服务暂不可用（503），请稍后重试。")
         case 429:throw Issue("接口限流或额度不足，请稍后继续。")
         case 300..<400:throw Issue("接口返回重定向，未转发密钥。请使用最终地址。")
         default:throw Issue("接口返回 HTTP \(status)，请检查地址与模型 ID。")
@@ -56,8 +58,17 @@ struct Endpoint {
         guard !text.isEmpty,text.count<=5000 else{throw Issue("模型回复为空或过长。")}
         return text
     }
-    func run(_ ticket:Ticket) async throws ->String {
-        let req=try request(ticket.directPrompt)
+    static func retryAfter(_ header:String?,now:Date=Date())->TimeInterval {
+        guard let raw=header?.trimmingCharacters(in:.whitespacesAndNewlines) else{return 0}
+        if let seconds=Double(raw),seconds.isFinite {return max(0,seconds)}
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.timeZone=TimeZone(secondsFromGMT:0)
+        f.dateFormat="EEE, dd MMM yyyy HH:mm:ss zzz"
+        return max(0,f.date(from:raw)?.timeIntervalSince(now) ?? 0)
+    }
+
+    @MainActor func run(_ ticket:Ticket,progress:(String)->Void) async throws ->(String,String) {
         let config=URLSessionConfiguration.ephemeral
         config.httpCookieStorage=nil;config.urlCredentialStorage=nil;config.urlCache=nil
         config.timeoutIntervalForResource=210
@@ -66,11 +77,42 @@ struct Endpoint {
         #endif
         let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer {session.invalidateAndCancel()}
-        let pair:(Data,URLResponse)
-        do {pair=try await session.data(for:req)}
-        catch {throw Issue("请求中断，请检查网络及接口。继续会重新请求，可能再次计费。")}
-        return try Self.parse(pair.0,status:(pair.1 as? HTTPURLResponse)?.statusCode ?? 0)
+        let other=backup.trimmingCharacters(in:.whitespacesAndNewlines)
+        let useBackup = !other.isEmpty && other != model.trimmingCharacters(in:.whitespacesAndNewlines)
+        var target=self
+        for attempt in 0...(useBackup ? 4 : 3) {
+            try Task.checkCancellation()
+            if attempt==4 {target.model=other}
+            let req=try target.request(ticket.directPrompt)
+            progress("正在请求 "+ticket.player.rawValue+" · "+target.label+(attempt==4 ? "（备用）" : ""))
+            let pair:(Data,URLResponse)
+            do {pair=try await session.data(for:req)}
+            catch {throw Issue("请求中断，请检查网络及接口。继续会重新请求，可能再次计费。")}
+            try Task.checkCancellation()
+            let response=pair.1 as? HTTPURLResponse
+            let code=response?.statusCode ?? 0
+            guard code==503 else {
+                return (try Self.parse(pair.0,status:code),target.label)
+            }
+            guard attempt < 3 || (attempt==3 && useBackup) else {
+                throw Issue(ticket.player.rawValue+" · "+target.label+" 暂不可用（503）。本轮已保留，可稍后继续，或在「配置模型」换模型再继续。")
+            }
+            let server=Self.retryAfter(response?.value(forHTTPHeaderField:"Retry-After"))
+            guard server<=120 else {
+                throw Issue("503 · 服务端要求等待超过两分钟。已暂停，请按服务端提示稍后继续。")
+            }
+            let delay=max(server,Double(2 << attempt))+Double.random(in:0...0.8)
+            let action=attempt==3 ? "切换至备用模型 "+other : "重试（第 \(attempt+1)/3 次）"
+            progress("\(ticket.player.rawValue) · \(target.label) 暂不可用（503），约 \(Int(ceil(delay))) 秒后"+action)
+            #if DEBATE_SIMULATION
+            try await Task.sleep(nanoseconds:30_000_000)
+            #else
+            try await Task.sleep(nanoseconds:UInt64(delay*1_000_000_000))
+            #endif
+        }
+        throw Issue("模型暂不可用，已保留本轮。")
     }
+
 }
 private final class NoRedirect:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void){completionHandler(nil)}
@@ -89,7 +131,12 @@ struct Connections {
             if e.service == .codex {
                 guard FileManager.default.isExecutableFile(atPath:Summary.tool) else {throw Issue("未找到 ChatGPT 内置 Codex。可以改用兼容 API。")}
             } else {
-                do {_=try e.request("检查")}catch {throw Issue(p.rawValue+" · "+error.localizedDescription)}
+                do {
+                    _=try e.request("检查")
+                    if !e.backup.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                        var other=e;other.model=e.backup;_=try other.request("检查")
+                    }
+                }catch {throw Issue(p.rawValue+" · "+error.localizedDescription)}
             }
         }
     }

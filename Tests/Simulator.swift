@@ -130,6 +130,28 @@ struct Panel {
         precondition(a.finished && seenModels==["model-A","model-B","model-C","model-A","model-B"])
         precondition(a.game.record.contains("model-C") && a.game.reactions.count==2 && calls.isEmpty)
         print("Shared and independent providers, HTTP validation and export privacy OK")
+        precondition(Endpoint.retryAfter("8")==8 && Endpoint.retryAfter("n/a")==0)
+        precondition(Endpoint.retryAfter("Thu, 01 Jan 1970 00:00:59 GMT",now:Date(timeIntervalSince1970:0))==59)
+        a.reset();seenModels=[];simStatuses=[503,503,200];a.begin()
+        try await waitFor{a.finished || !a.running}
+        precondition(a.finished && a.game.speeches.count==5 && seenModels.count==7)
+        a.reset();seenModels=[];simStatuses=[200,503,503,503,503];a.begin()
+        try await waitFor{!a.running}
+        precondition(a.game.speeches.count==1 && seenModels.count==5 && a.ticket?.player == .negative)
+        a.begin();try await waitFor{a.finished || !a.running}
+        precondition(a.finished && seenModels.count==9 && a.game.speeches.count==5)
+        a.reset();seenModels=[];simStatuses=[503,503,503,503];a.connections.first.backup="model-reserve"
+        a.begin();try await waitFor{!a.running}
+        precondition(a.finished && seenModels[4]=="model-reserve" && seenModels[7]=="model-A")
+        precondition(a.game.speeches.first?.displayName=="model-reserve（备用）")
+        a.reset();seenModels=[];simStatuses=[401];a.begin();try await waitFor{!a.running}
+        precondition(seenModels.count==1 && a.game.speeches.isEmpty)
+        a.reset();seenModels=[];simStatuses=[503];a.begin()
+        try await waitFor{a.note.contains("503")}
+        a.pause();try await Task.sleep(nanoseconds:90_000_000)
+        precondition(seenModels.count==1 && !a.running && a.game.speeches.isEmpty)
+        print("503 retries, Retry-After, resume, backup, 401, cancellation OK")
+
 
     }
 }
@@ -139,6 +161,7 @@ struct Issue: LocalizedError {
     var errorDescription:String? { message }
 }
 var seenModels=[String]()
+var simStatuses=[Int]()
 final class TestTransport:URLProtocol,@unchecked Sendable {
     override class func canInit(with request:URLRequest)->Bool{true}
     override class func canonicalRequest(for request:URLRequest)->URLRequest{request}
@@ -160,7 +183,7 @@ final class TestTransport:URLProtocol,@unchecked Sendable {
         let answer=prompt.contains("作为中立评委") ? "正方：26,28,21,13\n反方：28,24,20,14\n双方各有亮点，反驳拉开差距。" : (prompt.contains("比赛已结束") ? "感谢对手" : "模拟发言")
         if prompt.contains("比赛已结束"){precondition(!prompt.contains("感谢对手"))}
         let reply=try! JSONSerialization.data(withJSONObject:["choices":[["message":["content":answer],"finish_reason":"stop"]]])
-        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:simStatuses.isEmpty ? 200 : simStatuses.removeFirst(),httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
         client?.urlProtocol(self,didLoad:reply)
         client?.urlProtocolDidFinishLoading(self)
     }
