@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
     @Published var allowPaste=true
     @Published var assist=false
     var scoreRetries=0
+    var replyLabel:String?
     @Published var note="先在两个应用各开一个空白对话，选择模型并保留窗口。"
     @Published var ticket:Ticket?
     @Published var running=false
@@ -21,7 +22,86 @@ import UniformTypeIdentifiers
     var job:Task<Void,Never>?
     var previous=[Player:String]()
     var pinned=[Player:AXUIElement]()
+    @Published var connections=Connections()
+    @Published var remember=false
+    @Published var presetNames:[String]=[]
+    @Published var activePreset=""
+    @Published var storageWarning=""
+    let store:Presets
+    init(store:Presets?=nil){self.store=store ?? Presets()}
+    var didRestore=false
+    var blockAutosave=false
+    var snapshot:Setup{
+        Setup(connections:connections,pro:game.pro,host:game.host,rounds:game.rounds,
+              positive:game.positiveStyle,negative:game.negativeStyle,automatic:automatic,
+              paste:allowPaste,assist:assist,remember:remember)
+    }
+    func restoreOnce() {
+        guard !didRestore else{return}
+        didRestore=true;presetNames=store.names
+        if store.all.contains(where:{$0.name==Presets.last}) {
+            applyPreset(Presets.last)
+        } else if Player.debaters.contains(where:{NSWorkspace.shared.urlForApplication(withBundleIdentifier:$0.bundle)==nil}){
+            setMode(true)
+        }
+    }
+    func persist(){
+        guard didRestore,!blockAutosave else{return}
+        do {try store.save(Presets.last,setup:snapshot);storageWarning=""}
+        catch {storageWarning="本次设置未保存。"+error.localizedDescription}
+    }
+    func savePreset(_ name:String)throws{
+        guard !name.isEmpty,name.count<=40,name != Presets.last else{throw Issue("预设名需为 1 至 40 个字，不能使用“上次配置”。")}
+        try store.save(name,setup:snapshot)
+        presetNames=store.names;activePreset=name
+        note="已保存「"+name+"」。从预设菜单可直接套用。"
+    }
+    func applyPreset(_ name:String){
+        guard ticket==nil,!finished else{return}
+        do {
+            let s=try store.load(name)
+            blockAutosave=false
+            game.pro=s.pro;game.host=s.host;game.rounds=s.rounds
+            game.positiveStyle=s.positive;game.negativeStyle=s.negative
+            automatic=s.automatic;allowPaste=s.paste;assist=s.assist
+            connections=s.connections;remember=s.remember
+            updateNames();activePreset=name==Presets.last ? "" : name
+            note=name==Presets.last ? "已恢复上次配置。" : "已套用「"+name+"」。"
+            if game.universal && !remember && automatic && s.endpoints.contains(where:{$0.service == .api}) {note+=" 如接口要求密钥，请在配置模型中填写。"}
+            storageWarning=""
+            if name != Presets.last {persist()}
+        }catch{
+            if name==Presets.last {blockAutosave=true;setMode(true)}
+            storageWarning=error.localizedDescription
+        }
+    }
+    func deletePreset(_ name:String)throws{
+        try store.delete(name);presetNames=store.names
+        if activePreset==name {activePreset=""}
+        note="已删除预设。当前配置仍保留。"
+    }
+    func updateNames(){
+        game.labels.removeAll()
+        if game.universal {
+            for p in Player.roles {
+                game.labels[p]=automatic ? connections.resolved(p).label : "手动"
+            }
+        }
+    }
+    func setMode(_ custom:Bool){
+        guard ticket==nil,!finished else{return}
+        game.pro=custom ? .positive : .gem
+        game.host=custom ? .referee : .gem
+        updateNames()
+        note=custom ? "点击配置模型，或关闭自动接力后手动使用任意聊天工具。" : "请在 Gemini 和 DeepSeek Harness 各开一个空白对话。"
+    }
     func inspect() {
+        if game.universal {
+            guard automatic else {note="手动模式无需配置接口。";return}
+            do{try connections.validate();note="配置格式有效，未发送网络请求。"}
+            catch{note=error.localizedDescription}
+            return
+        }
         if !AXIsProcessTrusted(){note="后台接力需要辅助功能权限。可在系统设置 → 隐私与安全性 → 辅助功能中添加「辩论场」，或关闭后台接力。";return}
         note=Player.debaters.map{p in
             do {let a=try Panel(p);try a.check(p,nil);return p.rawValue+" 已识别空白对话"}
@@ -30,7 +110,14 @@ import UniformTypeIdentifiers
     }
     func begin() {
         guard !running,!finished,!badScore else{return}
+        if game.universal && ticket==nil && game.speeches.isEmpty {
+            updateNames()
+            if automatic {
+                do{try connections.validate()}catch{note=error.localizedDescription;return}
+            }
+        }
         saveNote=""
+        replyLabel=nil
         if ticket==nil {ticket=game.request();sent=false;manual=""}
         guard let t=ticket else{return}
         expanded = !automatic
@@ -39,6 +126,25 @@ import UniformTypeIdentifiers
         job=Task {
             do {
                 try Task.checkCancellation()
+                if game.universal {
+                    let endpoint=connections.resolved(t.player)
+                    note="正在请求 "+t.player.rawValue+" · "+endpoint.label+"…"
+                    let text:String
+                    if endpoint.service == .codex {text=try await Summary.run(t)}
+                    else {
+                        let (answer,actual)=try await endpoint.run(t){self.note=$0}
+                        try Task.checkCancellation()
+                        guard ticket?.tag==t.tag else{return}
+                        text=answer
+                        if game.verdict==nil && actual != endpoint.label {
+                            game.labels[t.player]=actual+"（备用）"
+                        } else if game.verdict==nil {game.labels[t.player]=actual}
+                        if game.verdict != nil { replyLabel=actual == endpoint.label ? actual : actual+"（备用）" }
+                    }
+                    try Task.checkCancellation()
+                    guard ticket?.tag==t.tag else{return}
+                    accept(t.answer(text) ?? text);return
+                }
                 if t.player == .gpt {
                     note="GPT 正在通过 ChatGPT 自带的 Codex 评审已完成的轮次…"
                     let result=try await Summary.run(t)
@@ -131,7 +237,7 @@ import UniformTypeIdentifiers
             game.reactions.append(t.player)
             heading=(t.player==game.pro ? "正方" : "反方")+" · 赛后回应"
         }
-        game.speeches.append(Speech(title:heading,player:t.player,text:body))
+        game.speeches.append(Speech(title:heading,player:t.player,text:body,displayName:replyLabel ?? game.labels[t.player]))
         running=false;ticket=nil;sent=false;manual="";expanded=false;badScore=false
         if game.reactions.count==2 {
             finished=true;note="两位辩手都已回应，完整记录可导出。";return
@@ -167,8 +273,8 @@ import UniformTypeIdentifiers
     }
     func reset(){
         job?.cancel();ticket=nil;manual="";running=false;finished=false;sent=false
-        scoreRetries=0;badScore=false;deferred=nil;game.verdict=nil;game.reactions=[];game.speeches=[];game.early=false;previous=[:];pinned=[:];expanded=false
-        note="下一场请在两个应用重新新建空白对话。";saveNote=""
+        scoreRetries=0;badScore=false;deferred=nil;game.verdict=nil;game.reactions=[];game.styleSeed=(game.styleSeed+Int.random(in:1...5))%240;game.speeches=[];game.early=false;previous=[:];pinned=[:];expanded=false
+        note=game.universal ? "可以继续使用本次配置。" : "下一场请在两个应用重新新建空白对话。";saveNote=""
     }
     func copy(){
         guard let t=ticket else{return}
@@ -185,7 +291,142 @@ import UniformTypeIdentifiers
         }
     }
 }
+struct EndpointEditor:View {
+    let role:String
+    let canShare:Bool
+    @Binding var endpoint:Endpoint
+    var body:some View{
+        VStack(alignment:.leading,spacing:6){
+            Picker(role,selection:$endpoint.service) {
+                ForEach(Service.allCases.filter{canShare || $0 != .shared},id:\.self){Text($0.rawValue)}
+            }.pickerStyle(.segmented)
+            if endpoint.service == .api {
+                TextField("接口基址（包含版本路径）",text:Binding(get:{endpoint.base},set:{ new in
+                    if new != endpoint.base {endpoint.key="";endpoint.backup=""}
+                    endpoint.base=new
+                }))
+                HStack{
+                    TextField("模型 ID",text:$endpoint.model)
+                    SecureField("API Key（按服务要求填写）",text:$endpoint.key)
+                }
+                TextField("备用模型 ID（可选，同一接口连续 503 后尝试一次）",text:$endpoint.backup)
+                if !endpoint.backup.isEmpty {
+                    Text("备用模型可能按不同价格计费。下次发言优先使用主模型。").font(.caption)
+                }
+            }
+        }.textFieldStyle(.roundedBorder)
+    }
+}
+struct ProviderSheet:View {
+    @ObservedObject var a:Arena
+    @Environment(\.dismiss) var dismiss
+    @State var draft:Connections
+    @State var keepKeys:Bool
+    @State var error=""
+    var body:some View {
+        VStack(alignment:.leading,spacing:13){
+            Text("配置辩手与评委").font(.title.bold())
+            Text("503 时自动重试 3 次。备用模型沿用同一接口与密钥，留空则不切换。")
+            ScrollView { VStack(alignment:.leading,spacing:10) {
+            EndpointEditor(role:"正方",canShare:false,endpoint:$draft.first)
+            Divider()
+            EndpointEditor(role:"反方",canShare:true,endpoint:$draft.second)
+            Divider()
+            EndpointEditor(role:"评委",canShare:true,endpoint:$draft.judge)
+            Text("接口须兼容 OpenAI Chat Completions。填写服务商给出的基址，例如 https://api.example.com/v1，程序自动补齐 /chat/completions。仅向信任的服务提交内容。改地址会清除该项密钥。").font(.callout)
+            Text("API 和 Codex 可能消耗额度。取消记住后，上次配置的密钥会被移除，已保存的命名预设有独立副本。").font(.callout).foregroundStyle(.secondary)
+            }}.frame(height:370)
+            Toggle("用本机钥匙串记住 API Key",isOn:$keepKeys)
+            if !error.isEmpty {Text(error).foregroundStyle(.red)}
+            HStack{
+                Button("清空表单"){draft=Connections();keepKeys=false;error=""}
+                Spacer()
+                Button("取消"){dismiss()}
+                Button("保存并应用"){
+                    if a.automatic {
+                        do{try draft.validate()}catch{self.error=error.localizedDescription;return}
+                    }
+                    a.remember=keepKeys;a.connections=draft;a.blockAutosave=false;a.persist();if a.game.verdict==nil {a.updateNames()}
+                    a.note="已应用角色配置。开始后会向所选服务发送辩题与比赛内容。"
+                    dismiss()
+                }.buttonStyle(.borderedProminent)
+            }
+        }.padding(22).frame(width:620)
+    }
+}
+
+struct StyleRow:View {
+    let title:String
+    let color:Color
+    @Binding var style:Style
+    var body:some View{
+        HStack(spacing:12){
+            Text(title).bold().foregroundStyle(color)
+            Picker("风格",selection:$style.voice){
+                ForEach(Voice.allCases,id:\.self){Text($0.rawValue)}
+            }
+            Picker("严谨度",selection:$style.rigor){
+                ForEach(Rigor.allCases,id:\.self){Text($0.rawValue)}
+            }
+            Picker("篇幅",selection:$style.length){
+                ForEach(Length.allCases,id:\.self){Text($0.rawValue+" · "+$0.range+" 字")}
+            }
+        }
+    }
+}
+struct PresetSheet:View {
+    @ObservedObject var a:Arena
+    @Environment(\.dismiss) var dismiss
+    @State var name=""
+    @State var error=""
+    @State var confirm=""
+    @State var showConfirm=false
+    @State var removing=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:14){
+            Text("管理预设").font(.title2.bold())
+            Text("保存当前模型、评委、风格、严谨度、篇幅、轮数及接力设置。不会保存辩题或发言。").fixedSize(horizontal:false,vertical:true)
+            if a.game.universal {Text(a.remember ? "API Key 将单独保存在本机钥匙串。" : "未开启钥匙串。预设不含 API Key，套用后可能需要重新填写。").foregroundStyle(.secondary)}
+            HStack{
+                TextField("预设名称，例如「周末趣辩」",text:$name).textFieldStyle(.roundedBorder)
+                Button("保存当前配置"){
+                    let label=name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    if a.presetNames.contains(label) {confirm=label;removing=false;showConfirm=true}
+                    else {save(label)}
+                }.buttonStyle(.borderedProminent)
+            }
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading){
+                    ForEach(a.presetNames,id:\.self){n in
+                        HStack{
+                            Text(n).lineLimit(1)
+                            Spacer()
+                            Button("套用"){a.applyPreset(n);dismiss()}
+                            Button("更新"){confirm=n;removing=false;showConfirm=true}
+                            Button("删除",role:.destructive){confirm=n;removing=true;showConfirm=true}
+                        }.padding(.vertical,3)
+                    }
+                }
+            }.frame(height:145)
+            if !error.isEmpty {Text(error).foregroundStyle(.red)}
+            HStack{Spacer();Button("关闭"){dismiss()}}
+        }.padding(22).frame(width:550)
+        .alert(removing ? "删除这个预设及其独立密钥？" : "用当前配置覆盖同名预设？",isPresented:$showConfirm){
+            Button("取消",role:.cancel){}
+            Button(removing ? "删除" : "更新",role:.destructive){
+                if removing {do{try a.deletePreset(confirm)}catch{self.error=error.localizedDescription}}
+                else {save(confirm)}
+            }
+        }message:{Text(confirm)}
+    }
+    func save(_ n:String){
+        do {try a.savePreset(n);dismiss()}catch{self.error=error.localizedDescription}
+    }
+}
 struct Room:View{
+    @State var presets=false
+    @State var settings=false
     @StateObject var a=Arena()
     @State var confirm=false
     let green=Color(red:0.12,green:0.46,blue:0.39)
@@ -197,12 +438,20 @@ struct Room:View{
                 Button("换题"){a.game.topic=["人生应该有明确的目标吗？","猫比狗更适合做室友吗？","人类应该主动联系外星文明吗？","游戏无限读档会更好玩吗？"].filter{$0 != a.game.topic}.randomElement()!}
             }
             HStack{
+                if a.game.universal {
+                    ForEach(Player.roles,id:\.self){p in
+                        Text(p.rawValue+" · "+a.game.name(p)).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }else{
                 Picker("正方",selection:$a.game.pro){ForEach(Player.debaters,id:\.self){Text($0.rawValue)}}.frame(width:194)
                 Text("反方  "+a.game.pro.opponent.rawValue).foregroundStyle(warm)
                 Spacer()
-                Picker("评委",selection:$a.game.host){ForEach(Player.allCases,id:\.self){Text($0.rawValue)}}.frame(width:194)
+                Picker("评委",selection:$a.game.host){ForEach(Player.desktop,id:\.self){Text($0.rawValue)}}.frame(width:194)
+                }
                 Stepper("\(a.game.rounds) 轮",value:$a.game.rounds,in:1...50).fixedSize()
             }
+            StyleRow(title:"正方",color:green,style:$a.game.positiveStyle)
+            StyleRow(title:"反方",color:warm,style:$a.game.negativeStyle)
         }.disabled(a.ticket != nil || a.finished)
     }
     var controls:some View{
@@ -231,12 +480,12 @@ struct Room:View{
             HStack{
                 Text("手动接力 · "+(a.ticket?.player.rawValue ?? "")).bold()
                 Button("复制本轮提示"){a.copy()}
-                if a.automatic && !a.badScore && !a.sent && a.ticket?.player != .gpt { Button("已手动发送，读取回复"){a.sent=true;a.begin()} }
+                if !a.game.universal && a.automatic && !a.badScore && !a.sent && a.ticket?.player != .gpt { Button("已手动发送，读取回复"){a.sent=true;a.begin()} }
                 Spacer()
                 if a.ticket?.player == .deep {Button("读入回复"){a.fetchPreview()}.disabled(!a.manual.isEmpty)}
                 Button("采用回复"){a.submitManual()}.disabled(a.manual.isEmpty)
             }
-            Text("DeepSeek 可点「读入回复」预览。也可手动粘贴本次回答。").font(.callout)
+            Text(a.game.universal ? "请粘贴本轮角色的完整回答。" : "DeepSeek 可点「读入回复」预览。也可手动粘贴本次回答。").font(.callout)
             TextEditor(text:$a.manual).frame(height:65).border(Color.secondary.opacity(0.35))
         }.padding(12).background(.orange.opacity(0.09),in:RoundedRectangle(cornerRadius:12))
     }
@@ -248,15 +497,17 @@ struct Room:View{
                         VStack(spacing:12){
                             Text("VS").font(.system(size:42,weight:.heavy,design:.serif)).foregroundStyle(.secondary)
                             Text("开始后自动交替发言、评分、通知赛果并收回两份感言。")
+                            if a.game.universal { Text("无需 Gemini 或 DeepSeek 客户端。共用模型时，三个角色均由同一模型模拟。").foregroundStyle(.secondary) } else {
                             Text("若允许短暂切窗，程序会在后台投递失败后尝试切换到辩手窗口，再返回原应用。").font(.callout).foregroundStyle(.secondary)
                             if a.game.host != .gpt { Text("当前评委也参与辩论。选 GPT 可由第三方评审。").font(.callout).foregroundStyle(.secondary) }
+                            }
                             Text("请使用纯聊天模式，关闭不需要的工具。辩题与发言会提交给所选服务，消耗账号额度。").font(.callout).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity).padding(.top,26)
                     }
                     ForEach(a.game.speeches){s in
                         let ink=s.title=="评委总结与评分" ? Color.indigo : s.player==a.game.pro ? green : warm
                         VStack(alignment:.leading,spacing:9){
-                            Text(s.title+"   /   "+s.player.rawValue).font(.headline).foregroundStyle(ink)
+                            Text(s.title+"   /   "+(s.displayName ?? s.player.rawValue)).font(.headline).foregroundStyle(ink)
                             Text(s.text).font(.body).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(ink.opacity(0.08),in:RoundedRectangle(cornerRadius:12)).id(s.id)
                     }
@@ -268,19 +519,35 @@ struct Room:View{
         VStack(alignment:.leading,spacing:14){
             HStack{
                 Text("辩论场").font(.largeTitle.bold())
-                Text("2.3  /  桌面版").foregroundStyle(.secondary)
+                Text("2.5").foregroundStyle(.secondary)
+                Menu("预设"){
+                    ForEach(a.presetNames,id:\.self){name in Button(name){a.applyPreset(name)}}
+                    Divider()
+                    Button("另存或管理预设…"){presets=true}
+                }.fixedSize().disabled(a.ticket != nil || a.finished)
                 Spacer()
-                Toggle("自动接力",isOn:$a.automatic).toggleStyle(.switch).disabled(a.running || a.finished).onChange(of:a.automatic){_,v in if !v {a.expanded=true}}
+                Picker("接入方式",selection:Binding(get:{a.game.universal},set:{a.setMode($0)})){
+                    Text("桌面应用").tag(false)
+                    Text("通用模式").tag(true)
+                }.pickerStyle(.segmented).frame(width:270).disabled(a.ticket != nil || a.finished)
+                if a.game.universal {
+                    Button("配置模型"){settings=true}.disabled(a.running || a.finished)
+                }
+                Toggle("自动接力",isOn:$a.automatic).toggleStyle(.switch).disabled(a.running || a.finished).onChange(of:a.automatic){_,v in if !v {a.expanded=true};if a.ticket==nil && !a.finished {a.updateNames()}}
             }
             Divider()
             setup
             HStack {
+                if a.game.universal {
+                    Text(a.automatic ? "按角色独立请求 · 不使用辅助功能和自动粘贴" : "手动模式 · 可使用任意聊天工具").font(.callout)
+                }else{
                 Toggle("DeepSeek 自动粘贴",isOn:$a.allowPaste).disabled(a.running || a.finished)
                 Toggle("后台失败时允许短暂切窗",isOn:$a.assist).disabled(a.running || a.finished || !a.automatic)
                 Spacer()
-                if a.game.judging && !a.running && !a.finished {
+                }
+                if !a.game.universal && a.game.judging && !a.running && !a.finished {
                     Menu("改用其他评委"){
-                        ForEach(Player.allCases.filter{$0 != a.game.host},id:\.self){p in Button(p.rawValue){a.changeHost(p)}}
+                        ForEach(Player.desktop.filter{$0 != a.game.host},id:\.self){p in Button(p.rawValue){a.changeHost(p)}}
                     }.fixedSize()
                 }
             }
@@ -300,16 +567,21 @@ struct Room:View{
                 Text("逻辑 30  ·  反驳 30  ·  论据 25  ·  表达 15     同分依次比较各项，全部相同则平局。提前评审只计完整轮次。").font(.caption).foregroundStyle(.secondary)
             }
             if let t=a.ticket {Text((a.game.verdict == nil ? a.game.title : (a.sent ? "读取赛后回应" : "通知赛果"))+"   ·   "+t.player.rawValue+"   ·   "+t.tag).font(.headline)}
+            if !a.storageWarning.isEmpty {Text(a.storageWarning).foregroundStyle(.red)}
             Text(a.note).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
             controls
             if a.expanded && !a.running && a.ticket != nil {relay}
             feed
-            Text(a.saveNote.isEmpty ? "DeepSeek 自动粘贴会临时使用剪贴板并尝试恢复。暂停可阻止后续接力，关闭前请导出记录。" : a.saveNote).font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(minWidth:820,minHeight:665).tint(green)
+            Text(a.saveNote.isEmpty ? (a.game.universal ? "暂停后继续可能再次计费。退出前请导出记录。" : "DeepSeek 自动粘贴会临时使用剪贴板并尝试恢复。暂停可阻止后续接力，关闭前请导出记录。") : a.saveNote).font(.caption).foregroundStyle(.secondary)
+        }.padding(24).frame(minWidth:860,minHeight:700).tint(green)
+        .sheet(isPresented:$settings){ProviderSheet(a:a,draft:a.connections,keepKeys:a.remember)}
+        .sheet(isPresented:$presets){PresetSheet(a:a)}
+        .onChange(of:a.snapshot){_,_ in a.persist()}
+        .onAppear {a.restoreOnce()}
         .onDisappear{a.pause()}
         .alert("清空本场记录？",isPresented:$confirm){Button("取消",role:.cancel){};Button("新一场",role:.destructive){a.reset()}}message:{Text("未导出的内容将丢失。此操作不会删除两个应用中的聊天。")}
     }
 }
 @main struct Debate:App{
-    var body:some Scene{Window("辩论场 2.3",id:"arena"){Room()}.defaultSize(width:910,height:760)}
+    var body:some Scene{Window("辩论场 2.5",id:"arena"){Room()}.defaultSize(width:910,height:760)}
 }
