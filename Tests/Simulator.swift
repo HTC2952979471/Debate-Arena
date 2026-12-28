@@ -39,6 +39,47 @@ struct Panel {
         precondition(Verdict(good.replacingOccurrences(of:"28,24",with:"28,26"))!.result.hasPrefix("反方胜"))
         precondition(Verdict(good.replacingOccurrences(of:"28,24,20,14",with:"26,28,21,13"))!.result.hasPrefix("平局"))
         print("score checks, tiebreak and draw OK")
+        let suite="debate.test."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let vault=Vault()
+        let owner=Arena(store:Presets(defaults:defaults,vault:vault))
+        owner.didRestore=true
+        owner.setMode(true)
+        owner.game.topic="PRIVATE_TOPIC"
+        owner.game.rounds=1
+        owner.connections.first=Endpoint(base:"https://example.invalid/v1",model:"m1",key:"FAKE_SECRET",backup:"fallback")
+        owner.game.positiveStyle=Style(voice:.wit,rigor:.strict,length:.long)
+        owner.game.negativeStyle=Style(voice:.cross,rigor:.casual,length:.short)
+        owner.persist()
+        let plain=try owner.store.load(Presets.last)
+        precondition(plain.connections.first.key.isEmpty && vault.memory.isEmpty)
+        owner.remember=true
+        owner.persist()
+        try owner.savePreset("组合")
+        let json=String(decoding:defaults.data(forKey:"debate.presets.v1")!,as:UTF8.self)
+        precondition(!json.contains("FAKE_SECRET") && !json.contains("PRIVATE_TOPIC"))
+        let relaunch=Arena(store:Presets(defaults:defaults,vault:vault))
+        relaunch.restoreOnce()
+        precondition(relaunch.snapshot==owner.snapshot && relaunch.game.topic != owner.game.topic)
+        relaunch.game.rounds=3
+        relaunch.applyPreset("组合")
+        precondition(relaunch.snapshot==owner.snapshot && vault.memory.count==2)
+        let first=relaunch.game.request().prompt
+        precondition(first.contains("脱口秀") && first.contains("220 至 350") && first.contains("界定关键概念"))
+        relaunch.game.speeches.append(Speech(title:"第 1 轮",player:.positive,text:"甲"))
+        let second=relaunch.game.request().prompt
+        precondition(second.contains("交叉质询") && second.contains("日常短句") && second.contains("50 至 90") && second.contains("回应对方"))
+        relaunch.game.speeches.append(Speech(title:"第 1 轮",player:.negative,text:"乙"))
+        precondition(relaunch.game.request().prompt.contains("不因术语多"))
+        relaunch.reset()
+        precondition(relaunch.snapshot==owner.snapshot && relaunch.game.speeches.isEmpty)
+        relaunch.remember=false
+        relaunch.persist()
+        precondition(vault.memory.count==1)
+        try relaunch.deletePreset("组合")
+        precondition(vault.memory.isEmpty && relaunch.presetNames.isEmpty)
+        print("presets, simulated vault, reset, styles and judge OK")
         let a=Arena()
         func waitFor(_ check:()->Bool) async throws {
             for _ in 0..<3000 {

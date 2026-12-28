@@ -1,9 +1,11 @@
 import Foundation
 
-enum Service: String, CaseIterable {
+enum Service: String, CaseIterable, Codable {
     case api = "兼容 API", codex = "ChatGPT · Codex", shared = "沿用正方配置"
 }
-struct Endpoint {
+struct Endpoint:Codable,Equatable {
+    // Keys must never enter defaults or preset metadata.
+    enum CodingKeys:String,CodingKey {case service,base,model,backup}
     var service = Service.api
     var base = ""
     var model = ""
@@ -117,7 +119,7 @@ struct Endpoint {
 private final class NoRedirect:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void){completionHandler(nil)}
 }
-struct Connections {
+struct Connections:Codable,Equatable {
     var first=Endpoint()
     var second=Endpoint(service:.shared)
     var judge=Endpoint(service:.shared)

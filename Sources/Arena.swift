@@ -23,6 +23,63 @@ import UniformTypeIdentifiers
     var previous=[Player:String]()
     var pinned=[Player:AXUIElement]()
     @Published var connections=Connections()
+    @Published var remember=false
+    @Published var presetNames:[String]=[]
+    @Published var activePreset=""
+    @Published var storageWarning=""
+    let store:Presets
+    init(store:Presets?=nil){self.store=store ?? Presets()}
+    var didRestore=false
+    var blockAutosave=false
+    var snapshot:Setup{
+        Setup(connections:connections,pro:game.pro,host:game.host,rounds:game.rounds,
+              positive:game.positiveStyle,negative:game.negativeStyle,automatic:automatic,
+              paste:allowPaste,assist:assist,remember:remember)
+    }
+    func restoreOnce() {
+        guard !didRestore else{return}
+        didRestore=true;presetNames=store.names
+        if store.all.contains(where:{$0.name==Presets.last}) {
+            applyPreset(Presets.last)
+        } else if Player.debaters.contains(where:{NSWorkspace.shared.urlForApplication(withBundleIdentifier:$0.bundle)==nil}){
+            setMode(true)
+        }
+    }
+    func persist(){
+        guard didRestore,!blockAutosave else{return}
+        do {try store.save(Presets.last,setup:snapshot);storageWarning=""}
+        catch {storageWarning="本次设置未保存。"+error.localizedDescription}
+    }
+    func savePreset(_ name:String)throws{
+        guard !name.isEmpty,name.count<=40,name != Presets.last else{throw Issue("预设名需为 1 至 40 个字，不能使用“上次配置”。")}
+        try store.save(name,setup:snapshot)
+        presetNames=store.names;activePreset=name
+        note="已保存「"+name+"」。从预设菜单可直接套用。"
+    }
+    func applyPreset(_ name:String){
+        guard ticket==nil,!finished else{return}
+        do {
+            let s=try store.load(name)
+            blockAutosave=false
+            game.pro=s.pro;game.host=s.host;game.rounds=s.rounds
+            game.positiveStyle=s.positive;game.negativeStyle=s.negative
+            automatic=s.automatic;allowPaste=s.paste;assist=s.assist
+            connections=s.connections;remember=s.remember
+            updateNames();activePreset=name==Presets.last ? "" : name
+            note=name==Presets.last ? "已恢复上次配置。" : "已套用「"+name+"」。"
+            if game.universal && !remember && automatic && s.endpoints.contains(where:{$0.service == .api}) {note+=" 如接口要求密钥，请在配置模型中填写。"}
+            storageWarning=""
+            if name != Presets.last {persist()}
+        }catch{
+            if name==Presets.last {blockAutosave=true;setMode(true)}
+            storageWarning=error.localizedDescription
+        }
+    }
+    func deletePreset(_ name:String)throws{
+        try store.delete(name);presetNames=store.names
+        if activePreset==name {activePreset=""}
+        note="已删除预设。当前配置仍保留。"
+    }
     func updateNames(){
         game.labels.removeAll()
         if game.universal {
@@ -216,7 +273,7 @@ import UniformTypeIdentifiers
     }
     func reset(){
         job?.cancel();ticket=nil;manual="";running=false;finished=false;sent=false
-        scoreRetries=0;badScore=false;deferred=nil;game.verdict=nil;game.reactions=[];game.speeches=[];game.early=false;previous=[:];pinned=[:];expanded=false
+        scoreRetries=0;badScore=false;deferred=nil;game.verdict=nil;game.reactions=[];game.styleSeed=(game.styleSeed+Int.random(in:1...5))%240;game.speeches=[];game.early=false;previous=[:];pinned=[:];expanded=false
         note=game.universal ? "可以继续使用本次配置。" : "下一场请在两个应用重新新建空白对话。";saveNote=""
     }
     func copy(){
@@ -264,6 +321,7 @@ struct ProviderSheet:View {
     @ObservedObject var a:Arena
     @Environment(\.dismiss) var dismiss
     @State var draft:Connections
+    @State var keepKeys:Bool
     @State var error=""
     var body:some View {
         VStack(alignment:.leading,spacing:13){
@@ -276,18 +334,19 @@ struct ProviderSheet:View {
             Divider()
             EndpointEditor(role:"评委",canShare:true,endpoint:$draft.judge)
             Text("接口须兼容 OpenAI Chat Completions。填写服务商给出的基址，例如 https://api.example.com/v1，程序自动补齐 /chat/completions。仅向信任的服务提交内容。改地址会清除该项密钥。").font(.callout)
-            Text("密钥只在当前进程中使用。API 可能计费。ChatGPT 选项要求已登录且内置兼容 Codex 的 Mac 客户端，会消耗 Codex 额度。").font(.callout).foregroundStyle(.secondary)
-            }}.frame(height:420)
+            Text("API 和 Codex 可能消耗额度。取消记住后，上次配置的密钥会被移除，已保存的命名预设有独立副本。").font(.callout).foregroundStyle(.secondary)
+            }}.frame(height:370)
+            Toggle("用本机钥匙串记住 API Key",isOn:$keepKeys)
             if !error.isEmpty {Text(error).foregroundStyle(.red)}
             HStack{
-                Button("清空配置"){draft=Connections();error=""}
+                Button("清空表单"){draft=Connections();keepKeys=false;error=""}
                 Spacer()
                 Button("取消"){dismiss()}
-                Button("应用到本次运行"){
+                Button("保存并应用"){
                     if a.automatic {
                         do{try draft.validate()}catch{self.error=error.localizedDescription;return}
                     }
-                    a.connections=draft;if a.game.verdict==nil {a.updateNames()}
+                    a.remember=keepKeys;a.connections=draft;a.blockAutosave=false;a.persist();if a.game.verdict==nil {a.updateNames()}
                     a.note="已应用角色配置。开始后会向所选服务发送辩题与比赛内容。"
                     dismiss()
                 }.buttonStyle(.borderedProminent)
@@ -296,7 +355,77 @@ struct ProviderSheet:View {
     }
 }
 
+struct StyleRow:View {
+    let title:String
+    let color:Color
+    @Binding var style:Style
+    var body:some View{
+        HStack(spacing:12){
+            Text(title).bold().foregroundStyle(color)
+            Picker("风格",selection:$style.voice){
+                ForEach(Voice.allCases,id:\.self){Text($0.rawValue)}
+            }
+            Picker("严谨度",selection:$style.rigor){
+                ForEach(Rigor.allCases,id:\.self){Text($0.rawValue)}
+            }
+            Picker("篇幅",selection:$style.length){
+                ForEach(Length.allCases,id:\.self){Text($0.rawValue+" · "+$0.range+" 字")}
+            }
+        }
+    }
+}
+struct PresetSheet:View {
+    @ObservedObject var a:Arena
+    @Environment(\.dismiss) var dismiss
+    @State var name=""
+    @State var error=""
+    @State var confirm=""
+    @State var showConfirm=false
+    @State var removing=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:14){
+            Text("管理预设").font(.title2.bold())
+            Text("保存当前模型、评委、风格、严谨度、篇幅、轮数及接力设置。不会保存辩题或发言。").fixedSize(horizontal:false,vertical:true)
+            if a.game.universal {Text(a.remember ? "API Key 将单独保存在本机钥匙串。" : "未开启钥匙串。预设不含 API Key，套用后可能需要重新填写。").foregroundStyle(.secondary)}
+            HStack{
+                TextField("预设名称，例如「周末趣辩」",text:$name).textFieldStyle(.roundedBorder)
+                Button("保存当前配置"){
+                    let label=name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    if a.presetNames.contains(label) {confirm=label;removing=false;showConfirm=true}
+                    else {save(label)}
+                }.buttonStyle(.borderedProminent)
+            }
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading){
+                    ForEach(a.presetNames,id:\.self){n in
+                        HStack{
+                            Text(n).lineLimit(1)
+                            Spacer()
+                            Button("套用"){a.applyPreset(n);dismiss()}
+                            Button("更新"){confirm=n;removing=false;showConfirm=true}
+                            Button("删除",role:.destructive){confirm=n;removing=true;showConfirm=true}
+                        }.padding(.vertical,3)
+                    }
+                }
+            }.frame(height:145)
+            if !error.isEmpty {Text(error).foregroundStyle(.red)}
+            HStack{Spacer();Button("关闭"){dismiss()}}
+        }.padding(22).frame(width:550)
+        .alert(removing ? "删除这个预设及其独立密钥？" : "用当前配置覆盖同名预设？",isPresented:$showConfirm){
+            Button("取消",role:.cancel){}
+            Button(removing ? "删除" : "更新",role:.destructive){
+                if removing {do{try a.deletePreset(confirm)}catch{self.error=error.localizedDescription}}
+                else {save(confirm)}
+            }
+        }message:{Text(confirm)}
+    }
+    func save(_ n:String){
+        do {try a.savePreset(n);dismiss()}catch{self.error=error.localizedDescription}
+    }
+}
 struct Room:View{
+    @State var presets=false
     @State var settings=false
     @StateObject var a=Arena()
     @State var confirm=false
@@ -321,6 +450,8 @@ struct Room:View{
                 }
                 Stepper("\(a.game.rounds) 轮",value:$a.game.rounds,in:1...50).fixedSize()
             }
+            StyleRow(title:"正方",color:green,style:$a.game.positiveStyle)
+            StyleRow(title:"反方",color:warm,style:$a.game.negativeStyle)
         }.disabled(a.ticket != nil || a.finished)
     }
     var controls:some View{
@@ -388,7 +519,12 @@ struct Room:View{
         VStack(alignment:.leading,spacing:14){
             HStack{
                 Text("辩论场").font(.largeTitle.bold())
-                Text("2.4.1  /  桌面版").foregroundStyle(.secondary)
+                Text("2.5").foregroundStyle(.secondary)
+                Menu("预设"){
+                    ForEach(a.presetNames,id:\.self){name in Button(name){a.applyPreset(name)}}
+                    Divider()
+                    Button("另存或管理预设…"){presets=true}
+                }.fixedSize().disabled(a.ticket != nil || a.finished)
                 Spacer()
                 Picker("接入方式",selection:Binding(get:{a.game.universal},set:{a.setMode($0)})){
                     Text("桌面应用").tag(false)
@@ -431,20 +567,21 @@ struct Room:View{
                 Text("逻辑 30  ·  反驳 30  ·  论据 25  ·  表达 15     同分依次比较各项，全部相同则平局。提前评审只计完整轮次。").font(.caption).foregroundStyle(.secondary)
             }
             if let t=a.ticket {Text((a.game.verdict == nil ? a.game.title : (a.sent ? "读取赛后回应" : "通知赛果"))+"   ·   "+t.player.rawValue+"   ·   "+t.tag).font(.headline)}
+            if !a.storageWarning.isEmpty {Text(a.storageWarning).foregroundStyle(.red)}
             Text(a.note).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
             controls
             if a.expanded && !a.running && a.ticket != nil {relay}
             feed
             Text(a.saveNote.isEmpty ? (a.game.universal ? "暂停后继续可能再次计费。退出前请导出记录。" : "DeepSeek 自动粘贴会临时使用剪贴板并尝试恢复。暂停可阻止后续接力，关闭前请导出记录。") : a.saveNote).font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(minWidth:820,minHeight:665).tint(green)
-        .sheet(isPresented:$settings){ProviderSheet(a:a,draft:a.connections)}
-        .onAppear {
-            if a.ticket==nil && !a.finished && Player.debaters.contains(where:{NSWorkspace.shared.urlForApplication(withBundleIdentifier:$0.bundle)==nil}) {a.setMode(true)}
-        }
+        }.padding(24).frame(minWidth:860,minHeight:700).tint(green)
+        .sheet(isPresented:$settings){ProviderSheet(a:a,draft:a.connections,keepKeys:a.remember)}
+        .sheet(isPresented:$presets){PresetSheet(a:a)}
+        .onChange(of:a.snapshot){_,_ in a.persist()}
+        .onAppear {a.restoreOnce()}
         .onDisappear{a.pause()}
         .alert("清空本场记录？",isPresented:$confirm){Button("取消",role:.cancel){};Button("新一场",role:.destructive){a.reset()}}message:{Text("未导出的内容将丢失。此操作不会删除两个应用中的聊天。")}
     }
 }
 @main struct Debate:App{
-    var body:some Scene{Window("辩论场 2.4.1",id:"arena"){Room()}.defaultSize(width:910,height:760)}
+    var body:some Scene{Window("辩论场 2.5",id:"arena"){Room()}.defaultSize(width:910,height:760)}
 }

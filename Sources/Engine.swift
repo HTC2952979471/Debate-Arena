@@ -1,6 +1,6 @@
 import Foundation
 
-enum Player: String, CaseIterable {
+enum Player: String, CaseIterable, Codable {
     case gem = "Gemini", deep = "DeepSeek Harness", gpt = "GPT"
     case positive="正方", negative="反方", referee="评委"
     static let roles:[Player]=[.positive,.negative,.referee]
@@ -59,6 +59,9 @@ struct Verdict {
 struct Match {
     var topic = "如果能消除一段痛苦的记忆，我们应该消除它吗？"
     var rounds = 3
+    var positiveStyle=Style()
+    var negativeStyle=Style()
+    var styleSeed=Int.random(in:0..<240)
     var pro = Player.gem
     var host = Player.gem
     var labels=[Player:String]()
@@ -89,18 +92,21 @@ struct Match {
         let tag=UUID().uuidString.prefix(8).description
         let recipient=who ?? turn
         let instruction:String, material:String
+        let style=recipient==pro ? positiveStyle : negativeStyle
+        let seed=styleSeed+(recipient==pro ? 0 : 3)
+        let index=speeches.filter{$0.player==recipient && $0.title.hasPrefix("第 ")}.count
         if verdict != nil {
             material=topic+"\n"+(universal ? "以下是双方此前的发言。\n"+speeches.prefix(while:{$0.title != "评委总结与评分"}).map(\.line).joined(separator:"\n")+"\n" : "")+(early ? "提前评审，仅计双方均已完成的轮次。\n" : "")+announcement
-            instruction="比赛已结束，恢复你作为"+(recipient==pro ? "正方" : "反方")+"辩手的身份。以上是本场正式赛果，你可接受或质疑评委的具体点评，再说一句对手值得肯定的地方。只写你自己的中文赛后感言，限 100 字。不重新评分，不续辩。"
+            instruction="比赛已结束，恢复你作为"+(recipient==pro ? "正方" : "反方")+"辩手的身份。以上是本场正式赛果，只写自己的赛后感言，不重新评分，不续辩。"+style.instruction(index:index,after:true,seed:seed)
         } else if judging {
             material=([topic]+speeches.prefix(speeches.count/2*2).map{$0.title+"\n"+$0.text}).joined(separator:"\n\n")
             instruction="""
-            停止扮演辩手，作为中立评委，仅依据以上完整轮次评分，不参考先前聊天。双方适用相同标准。依次评估论证逻辑（30 分）、回应反驳（30 分）、论据质量（25 分）、表达清晰（15 分）。只用非负整数。不要因首位发言无法反驳而扣分。没有查证的材料不得当作已证实事实。
+            停止扮演辩手，作为中立评委，仅依据以上完整轮次评分，不参考先前聊天。双方适用相同标准。允许不同的语言风格和篇幅，不因术语多、发言更长或语气强势加分。依次评估论证逻辑（30 分）、回应反驳（30 分）、论据质量（25 分）、表达清晰（15 分）。只用非负整数。不要因首位发言无法反驳而扣分。没有查证的材料不得当作已证实事实。
             正文第一行写“正方：”后接四个实际分数，用半角逗号隔开。第二行写“反方：”后接四个实际分数。不要写分母、总分或胜负，程序统一计算。从第三行起用 300 字以内中文总结关键分歧，分别引用双方的具体论点说明得分及不足，给出决定性理由。不要用表格或代码块。
             """
         } else {
             material=record
-            instruction="你是\(role)，\(role == "正方" ? "赞成" : "反对")命题。\(speeches.isEmpty ? "开篇立论" : "先回应对方最强的一点，再补充新论据或反例")。只给出本次中文发言，幽默有力，80 至 140 字。"
+            instruction="你是\(role)，\(role == "正方" ? "赞成" : "反对")命题。"+style.instruction(index:index,after:false,seed:seed,opening:speeches.isEmpty)
         }
         let prompt = """
         辩论场 \(tag) · \(title)
