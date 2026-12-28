@@ -100,10 +100,69 @@ struct Panel {
         try await waitFor{a.finished}
         precondition(calls.count==6 && attempts==7 && lost==0 && a.game.reactions.count==2)
         print("transient errors, uncertain send, automatic regrading OK")
+        a.reset();calls=[];malformed=false;simulateSend=false
+        a.setMode(true)
+        a.game.rounds=1
+        a.begin()
+        precondition(!a.running && a.ticket==nil && calls.isEmpty)
+        var e=Endpoint(base:"https://example.invalid/v1/",model:"model-A",key:"dummy-token")
+        let req=try e.request("hello")
+        precondition(req.url?.absoluteString=="https://example.invalid/v1/chat/completions")
+        precondition(req.value(forHTTPHeaderField:"Authorization")=="Bearer dummy-token")
+        for base in ["http://example.invalid/v1","https://me@example.invalid","https://example.invalid/#private","https://example.invalid?key=x"]{
+            var bad=e;bad.base=base
+            precondition((try? bad.request("hello")) == nil)
+        }
+        e.base="http://127.0.0.1:11434/v1/chat/completions"
+        let local=try e.request("hello")
+        precondition(local.url?.absoluteString==e.base)
+        let invalid=Data("{}".utf8)
+        for status in [200,301,401,429,500] {precondition((try? Endpoint.parse(invalid,status:status))==nil)}
+        a.connections.first=e
+        a.begin();try await waitFor{a.finished || !a.running}
+        precondition(a.finished && a.game.speeches.count==5 && a.game.verdict?.left==88 && calls.isEmpty)
+        precondition(!a.game.record.contains("dummy-token") && !a.game.record.contains("127.0.0.1"))
+        precondition(seenModels == Array(repeating:"model-A",count:5))
+        a.reset();seenModels=[]
+        e.model="model-B";a.connections.second=e
+        e.model="model-C";a.connections.judge=e
+        a.begin();try await waitFor{a.finished || !a.running}
+        precondition(a.finished && seenModels==["model-A","model-B","model-C","model-A","model-B"])
+        precondition(a.game.record.contains("model-C") && a.game.reactions.count==2 && calls.isEmpty)
+        print("Shared and independent providers, HTTP validation and export privacy OK")
+
     }
 }
 struct Issue: LocalizedError {
     var message:String
     init(_ message:String){ self.message=message }
     var errorDescription:String? { message }
+}
+var seenModels=[String]()
+final class TestTransport:URLProtocol,@unchecked Sendable {
+    override class func canInit(with request:URLRequest)->Bool{true}
+    override class func canonicalRequest(for request:URLRequest)->URLRequest{request}
+    override func startLoading(){
+        var data=request.httpBody ?? Data()
+        if let stream=request.httpBodyStream {
+            stream.open();defer{stream.close()}
+            var bytes=[UInt8](repeating:0,count:4096)
+            while stream.hasBytesAvailable {
+                let count=stream.read(&bytes,maxLength:bytes.count)
+                if count<=0 {break}
+                data.append(contentsOf:bytes.prefix(count))
+            }
+        }
+        let obj=try! JSONSerialization.jsonObject(with:data) as! [String:Any]
+        let prompt=(obj["messages"] as! [[String:String]])[0]["content"]!
+        precondition(!prompt.contains("dummy-token") && !prompt.contains("请将正文夹在两个标记之间"))
+        seenModels.append(obj["model"] as! String)
+        let answer=prompt.contains("作为中立评委") ? "正方：26,28,21,13\n反方：28,24,20,14\n双方各有亮点，反驳拉开差距。" : (prompt.contains("比赛已结束") ? "感谢对手" : "模拟发言")
+        if prompt.contains("比赛已结束"){precondition(!prompt.contains("感谢对手"))}
+        let reply=try! JSONSerialization.data(withJSONObject:["choices":[["message":["content":answer],"finish_reason":"stop"]]])
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:reply)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading(){}
 }

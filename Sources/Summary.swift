@@ -13,7 +13,7 @@ import Foundation
         let input=root.appendingPathComponent("request")
         let output=root.appendingPathComponent("result")
         let status=root.appendingPathComponent("status")
-        let prompt=t.prompt.components(separatedBy:"请将正文夹在两个标记之间。").dropLast().joined(separator:"请将正文夹在两个标记之间。")+"\n只输出评分两行和点评正文，不要添加编号。"
+        let prompt=t.directPrompt
         try Data(prompt.utf8).write(to:input)
         fm.createFile(atPath:status.path,contents:nil)
         func invoke(_ args:[String],limit:Int,login:Bool=false) async throws {
@@ -33,7 +33,7 @@ import Foundation
             for _ in 0..<(limit*5) {
                 try await Task.sleep(nanoseconds:200_000_000)
                 if !p.isRunning {
-                    if p.terminationStatus != 0 {throw Issue(login ? "请登录 ChatGPT 后重试，或切换评委。" : "GPT 评审未完成。请检查 ChatGPT 连接及 Codex 额度，可切换评委。")}
+                    if p.terminationStatus != 0 {throw Issue(login ? "请登录 ChatGPT 后重试，或更改配置。" : "Codex 请求未完成。请检查 ChatGPT 连接及 Codex 额度，可切换评委。")}
                     return
                 }
             }

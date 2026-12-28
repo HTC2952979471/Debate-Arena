@@ -2,16 +2,20 @@ import Foundation
 
 enum Player: String, CaseIterable {
     case gem = "Gemini", deep = "DeepSeek Harness", gpt = "GPT"
+    case positive="正方", negative="反方", referee="评委"
+    static let roles:[Player]=[.positive,.negative,.referee]
+    static let desktop:[Player]=[.gem,.deep,.gpt]
     static let debaters:[Player]=[.gem,.deep]
-    var bundle:String {switch self {case .gem:return "com.google.GeminiMacOS";case .deep:return "com.deepseek.dsh";case .gpt:return "com.openai.codex"}}
-    var opponent: Player { self == .gem ? .deep : .gem }
+    var bundle:String {switch self {case .gem:return "com.google.GeminiMacOS";case .deep:return "com.deepseek.dsh";case .gpt:return "com.openai.codex";default:return ""}}
+    var opponent: Player { self == .positive ? .negative : self == .negative ? .positive : self == .gem ? .deep : .gem }
 }
 struct Speech: Identifiable {
     let id = UUID()
     let title: String
     let player: Player
     let text: String
-    var line: String { "\(title)（\(player.rawValue)）\n\(text)" }
+    var displayName:String?=nil
+    var line: String { "\(title)（\(displayName ?? player.rawValue)）\n\(text)" }
 }
 struct Verdict {
     static let labels=["论证逻辑","回应反驳","论据质量","表达清晰"]
@@ -57,6 +61,9 @@ struct Match {
     var rounds = 3
     var pro = Player.gem
     var host = Player.gem
+    var labels=[Player:String]()
+    func name(_ p:Player)->String{labels[p] ?? p.rawValue}
+    var universal:Bool {pro == .positive}
     var speeches = [Speech]()
     var early = false
     var verdict:Verdict?
@@ -70,8 +77,8 @@ struct Match {
     var announcement:String {
         guard let v=verdict else{return ""}
         return """
-        评委：\(host.rawValue)   ·   \(v.result)
-        正方 \(pro.rawValue)  \(v.left)/100    对    反方 \(pro.opponent.rawValue)  \(v.right)/100
+        评委：\(name(host))   ·   \(v.result)
+        正方 \(name(pro))  \(v.left)/100    对    反方 \(name(pro.opponent))  \(v.right)/100
         分项（正方 : 反方）
         \(v.breakdown)
 
@@ -83,7 +90,7 @@ struct Match {
         let recipient=who ?? turn
         let instruction:String, material:String
         if verdict != nil {
-            material=topic+"\n"+(early ? "提前评审，仅计双方均已完成的轮次。\n" : "")+announcement
+            material=topic+"\n"+(universal ? "以下是双方此前的发言。\n"+speeches.prefix(while:{$0.title != "评委总结与评分"}).map(\.line).joined(separator:"\n")+"\n" : "")+(early ? "提前评审，仅计双方均已完成的轮次。\n" : "")+announcement
             instruction="比赛已结束，恢复你作为"+(recipient==pro ? "正方" : "反方")+"辩手的身份。以上是本场正式赛果，你可接受或质疑评委的具体点评，再说一句对手值得肯定的地方。只写你自己的中文赛后感言，限 100 字。不重新评分，不续辩。"
         } else if judging {
             material=([topic]+speeches.prefix(speeches.count/2*2).map{$0.title+"\n"+$0.text}).joined(separator:"\n\n")
