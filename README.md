@@ -1,4 +1,32 @@
-# 辩论场 · DebateArena
+# 辩论场 · Debate Arena
+
+让两位 AI 围绕一个辩题交锋，由第三位 AI 总结、评分，再听双方回应赛果。观众可以设定轮数、暂停、提前评审或导出记录。
+
+## 最新版 3.1 · 独立窗口
+
+[Windows 和 macOS 通用源码包](versions/DebateArena-3.1-Desktop.zip?raw=true) · [macOS 应用启动器](versions/DebateArena-3.1-macOS.zip?raw=true)
+
+两个下载都需要带 Tk 8.6 的 Python 3.9 或以上版本，建议安装 [Python 官方发行版](https://www.python.org/downloads/)。解压后在 Windows 双击 DebateArena.pyw，macOS 双击 Start-Mac.command 或单独下载的 .app。Mac 启动器采用本地签名，未公证。打开「配置模型」填写兼容 Chat Completions 的接口与密钥。3.1 使用独立应用窗口，3.0 使用浏览器。两版共用本机配置，建议一次只运行一个版本。
+
+## 版本下载
+
+每版使用独立文件名，旧包保留供回退。点击下表链接可以下载对应版本。仓库根目录下的 Swift 文件与 Makefile 保留为 2.5 版源码。3.x 完整源码、启动文件和测试在对应的跨平台压缩包中。
+
+| 版本 | 平台及下载 |
+| --- | --- |
+| 3.1 | [跨平台独立窗口](versions/DebateArena-3.1-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.1-macOS.zip?raw=true) |
+| 3.0 | [跨平台浏览器 API 版](versions/DebateArena-3.0-API.zip?raw=true) |
+| 2.5 | [macOS 模型预设与辩手风格](versions/DebateArena-2.5-macOS.zip?raw=true) |
+| 2.4.1 | [macOS 503 重试与备用模型](versions/DebateArena-2.4.1-macOS.zip?raw=true) |
+| 2.4 | [macOS 通用 API 接入](versions/DebateArena-2.4-macOS.zip?raw=true) |
+| 2.3 | [macOS 应用](versions/Debate-Desktop-2.3.zip?raw=true) · [源码](versions/DebateArena-2.3-source.zip?raw=true) |
+| 2.2 | [macOS 桌面版](versions/Debate-Desktop-2.2.zip?raw=true) |
+| 2.1 | [macOS 桌面版](versions/Debate-Desktop-2.1.zip?raw=true) |
+| 2.0 | [macOS 桌面版](versions/Debate-Desktop-2.0.zip?raw=true) |
+| 1.1 | [macOS 早期版](versions/Debate-Mac-1.1.zip?raw=true) |
+| 初版 | [macOS 原型](versions/Debate-Mac.zip?raw=true) |
+
+## 2.5 版原有说明
 
 在 Mac 上安排两个 AI 辩论，再由评委评分。可设置 1 至 50 轮、随时暂停、提前评审、导出记录。赛后双方各自收到比分和点评并发表感言。
 
