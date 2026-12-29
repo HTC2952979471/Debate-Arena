@@ -1,12 +1,19 @@
 # 辩论场 · Debate Arena
 
-让两位 AI 围绕一个辩题交锋，由第三位 AI 总结、评分，再听双方回应赛果。观众可以设定轮数、暂停、提前评审或导出记录。
+让两位 AI 围绕辩题交锋，由 1、3 或 5 位 AI 评委独立评分。你可以旁观、暂停或提前评审，比赛结束后还能看到双方对赛果的回应。
 
-## 最新版 3.1 · 独立窗口
+## 最新版 3.2 · 多评委与断点续赛
 
-[Windows 和 macOS 通用源码包](versions/DebateArena-3.1-Desktop.zip?raw=true) · [macOS 应用启动器](versions/DebateArena-3.1-macOS.zip?raw=true)
+[Windows 和 macOS 通用源码包](versions/DebateArena-3.2-Desktop.zip?raw=true) · [macOS 应用启动器](versions/DebateArena-3.2-macOS.zip?raw=true)
 
-两个下载都需要带 Tk 8.6 的 Python 3.9 或以上版本，建议安装 [Python 官方发行版](https://www.python.org/downloads/)。解压后在 Windows 双击 DebateArena.pyw，macOS 双击 Start-Mac.command 或单独下载的 .app。Mac 启动器采用本地签名，未公证。打开「配置模型」填写兼容 Chat Completions 的接口与密钥。3.1 使用独立应用窗口，3.0 使用浏览器。两版共用本机配置，建议一次只运行一个版本。
+两个下载均需要 Python 3.9+ 和 Tk 8.6+，建议使用 [Python 官方发行版](https://www.python.org/downloads/)。完整解压后，Windows 双击 `Start-Windows.cmd`，macOS 双击 `Start-Mac.command`。单独下载的 Mac 启动器使用本地签名，未经 Apple 公证。
+
+1. 打开「配置模型」，填写兼容 OpenAI Chat Completions 的接口、模型 ID 和 API Key。支持流式输出，接口不兼容时可关闭。
+2. 每位评委可独立配置或沿用正方、反方的整套配置。模型名称公开，按百分制均分决胜，票数仅供参考。
+3. 设置辩题和轮数，用「自定义人格」区分双方的立场、语气与论证方式。点击「开始辩论」。
+4. 从「历史记录」打开未完成的比赛，按需补齐密钥并点击「继续」。已完成的发言和评分保留，未完成的发言会重新请求。
+
+比赛记录以明文保存在本机，不保存 API Key 字段。每位评委单独调用，增加评委会增加请求次数。正常完成一场比赛的请求数为轮数 × 2 + 评委人数 + 2，重试可能额外计费。
 
 ## 版本下载
 
@@ -14,6 +21,7 @@
 
 | 版本 | 平台及下载 |
 | --- | --- |
+| 3.2 | [跨平台独立窗口](versions/DebateArena-3.2-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.2-macOS.zip?raw=true) |
 | 3.1 | [跨平台独立窗口](versions/DebateArena-3.1-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.1-macOS.zip?raw=true) |
 | 3.0 | [跨平台浏览器 API 版](versions/DebateArena-3.0-API.zip?raw=true) |
 | 2.5 | [macOS 模型预设与辩手风格](versions/DebateArena-2.5-macOS.zip?raw=true) |
