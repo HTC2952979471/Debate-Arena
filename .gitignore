@@ -11,3 +11,8 @@ xcuserdata/
 .env.*
 *.log
 辩论记录*.txt
+
+__pycache__/
+*.pyc
+dist/
+*.spec

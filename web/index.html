@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>辩论场 · Debate Arena</title><link rel="stylesheet" href="/style.css">
+<script defer src="/engine.js"></script><script defer src="/app.js"></script></head>
+<body><header><div class="brand"><span class="logo">◖◗</span> 辩论场 <small>DEBATE ARENA / 3.0</small></div>
+<nav><button id="export">导出记录</button><button id="reset">新一场</button><button id="quit">退出</button></nav></header>
+<main>
+<aside>
+<div class="row"><h2>赛前设置</h2><button id="settings">配置模型</button></div>
+<div class="row"><select id="presets" aria-label="选择预设"><option value="">上次配置</option></select><button id="save">另存</button><button id="remove">删除</button></div>
+<fieldset id="options"><label>辩题<textarea id="topic" rows="3" maxlength="160">如果能消除一段痛苦的记忆，我们应该消除它吗？</textarea></label>
+<label class="row">比赛轮数 <input type="number" min="1" max="50" id="rounds" value="3"></label>
+<div id="players"></div></fieldset>
+<div id="saved" role="status"></div>
+</aside>
+<section>
+<div class="stage"><div class="row"><small id="phase">准备开赛</small><span id="round"></span></div>
+<h1 id="subject"></h1><progress id="progress" max="6" value="0"></progress></div>
+<div id="feed" aria-live="polite"></div>
+<footer><div id="status" role="status"></div><div class="row"><button id="early">提前评审</button><button class="primary" id="play">开始辩论</button></div></footer>
+</section></main>
+<dialog id="modal"><div class="row"><h2>模型连接</h2><button id="cancel">取消</button></div>
+<p>使用兼容 OpenAI Chat Completions 的文本接口。基址可含 /v1，程序补齐 /chat/completions。只使用可信服务，调用和重试可能计费。</p>
+<div class="row providers"><button data-url="https://api.openai.com/v1">OpenAI</button><button data-url="https://api.deepseek.com/v1">DeepSeek</button><button data-url="https://generativelanguage.googleapis.com/v1beta/openai">Gemini</button></div>
+<p>快捷按钮填入当前选中角色的基址。模型 ID 请按服务商控制台填写，改地址会清除密钥。</p>
+<div id="editors"></div>
+<label><input type="checkbox" id="remember"> 用本机系统凭据库记住 API Key</label>
+<p>默认仅本次使用。取消后保存将移除上次配置的密钥，命名预设各自保留独立副本。</p>
+<div id="issue" role="alert"></div><div class="row"><button id="check">检查格式</button><button class="primary" id="apply">保存并应用</button></div>
+</dialog>
+<template id="player"><div class="player"><strong></strong><span></span><div class="styles"></div></div></template>
+<template id="editor"><fieldset><div class="row"><strong></strong><label><input type="checkbox" class="shared"> 沿用正方配置</label></div>
+<div class="fields"><input class="base" placeholder="接口基址 https://…" aria-label="接口基址" autocomplete="off">
+<div class="row"><input class="model" placeholder="模型 ID" aria-label="模型 ID"><input class="backup" placeholder="备用模型 ID（可选）" aria-label="备用模型 ID"></div>
+<input class="key" type="password" autocomplete="off" aria-label="API Key" placeholder="API Key"></div></fieldset></template>
+</body></html>

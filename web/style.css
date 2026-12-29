@@ -1,0 +1,60 @@
+:root{font-family:Inter,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#182b32;background:#f3f4ef;font-size:14px;--line:#dce2de;--teal:#006857;--rust:#ac4629}
+*{box-sizing:border-box}
+body{max-width:1440px;margin:auto;padding:0 3vw}
+header,.brand,nav,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:86px}
+.brand{font-size:23px;font-weight:800}
+.logo{background:#123e38;color:#e1f59f;letter-spacing:2px;border-radius:12px;padding:6px 7px;font-size:22px}
+small,#round{font:600 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.05em;color:#667776}
+main{display:grid;grid-template-columns:clamp(320px,29vw,385px) 1fr;gap:20px;height:calc(100dvh - 110px);min-height:570px}
+aside,section,dialog{border:1px solid var(--line);border-radius:21px;background:#fff;min-width:0;box-shadow:0 6px 20px #213a3306}
+aside{overflow:auto;padding:20px}
+.row+.row,fieldset{margin-top:14px}
+h2{font-size:18px;margin:0}
+h1{font-size:clamp(21px,2vw,31px);line-height:1.45;letter-spacing:.01em;margin:15px 0 18px;overflow-wrap:anywhere}
+input,select,textarea,button{font:inherit;color:inherit;border:1px solid #d5dfd9;padding:9px 10px;border-radius:9px;background:#fff;min-width:0}
+button{cursor:pointer;white-space:nowrap;font-weight:600}
+button:not(:disabled):hover{background:#eef7eb;border-color:#91b5ab}
+button:disabled{opacity:.46;cursor:default}
+input:not([type=checkbox]),textarea,select{width:100%}
+textarea{display:block;margin-top:8px;line-height:1.65;resize:vertical}
+#rounds{width:76px}
+label{font-weight:550}
+fieldset{min-width:0;padding:0;border:0}
+.player{padding:16px 0 0;margin-top:15px;border-top:1px solid var(--line)}
+.player span,article small{margin-left:12px;font-size:12px;color:#63736e;overflow-wrap:anywhere}
+.player:first-child strong,.side0 strong{color:var(--teal)}
+.player:nth-child(2) strong,.side1 strong{color:var(--rust)}
+.styles:not(:empty){display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:10px}
+.styles select{font-size:13px;background:#f8faf8}
+.styles select:last-child{grid-column:span 2}
+#saved,#issue{font-size:13px;color:#925023;margin:12px 0}
+section{display:flex;flex-direction:column;overflow:hidden}
+.stage{padding:24px 28px 18px;color:#fff;background:#123e38}
+.stage small,#round{color:#d5e9bf}
+progress{width:100%;appearance:none;border:0;height:4px;background:#396058;display:block}
+progress::-webkit-progress-bar{background:#396058}
+progress::-webkit-progress-value{background:#d7f299}
+#feed{flex:1;overflow:auto;padding:22px 4%;display:flex;flex-direction:column;gap:18px}
+.empty{margin:auto;text-align:center;color:#68817b;line-height:1.6}
+.empty b{font-size:22px;letter-spacing:.15em;color:#274c46}
+article{padding:16px 20px;border-radius:4px 17px 17px;align-self:flex-start;background:#eef7f2;max-width:90%;overflow-wrap:anywhere}
+.side1{align-self:flex-end;background:#fff3eb;border-radius:17px 4px 17px 17px}
+.side2{align-self:center;background:#f6f4df;max-width:100%;width:100%}
+article p{white-space:pre-wrap;line-height:1.85;font-size:15px;margin:10px 0 0}
+footer{padding:18px 22px;border-top:1px solid var(--line)}
+#status{line-height:1.6;color:#536762;overflow-wrap:anywhere}
+.primary,.primary:not(:disabled):hover{background:var(--teal);color:#fff;border-color:var(--teal);padding:11px 20px}
+.primary:not(:disabled):hover{background:#004e41}
+dialog{color:inherit;width:min(600px,94vw);padding:24px;max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#112f2b66;backdrop-filter:blur(3px)}
+dialog p{color:#536762;line-height:1.6;font-size:13px}
+dialog fieldset{padding:12px;border:1px solid var(--line);border-radius:12px;margin:10px 0}
+dialog fieldset.active{border-color:var(--teal)}
+.fields:not([hidden]){margin-top:10px;display:grid;gap:7px}
+.providers{justify-content:flex-start;flex-wrap:wrap}
+@media(max-width:830px){
+.brand small{display:none}body{padding:0 12px}header{height:68px}.brand{font-size:18px}.logo{display:none}
+main{display:block;height:auto}aside,section{padding:15px;margin-bottom:12px}section{height:88dvh;padding:0}
+footer{flex-wrap:wrap;padding:12px}footer .row{margin-left:auto}nav{gap:4px}nav button{font-size:12px}
+}
