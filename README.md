@@ -2,11 +2,13 @@
 
 让两位 AI 围绕辩题交锋，由 1、3 或 5 位 AI 评委独立评分。你可以旁观、暂停或提前评审，比赛结束后还能看到双方对赛果的回应。
 
-## 最新版 3.2 · 多评委与断点续赛
+## 最新版 3.3 · 深色模式与观赛界面升级
 
-[Windows 和 macOS 通用源码包](versions/DebateArena-3.2-Desktop.zip?raw=true) · [macOS 应用启动器](versions/DebateArena-3.2-macOS.zip?raw=true)
+[Windows 和 macOS 通用源码包](versions/DebateArena-3.3-Desktop.zip?raw=true) · [macOS 应用启动器](versions/DebateArena-3.3-macOS.zip?raw=true)
 
 两个下载均需要 Python 3.9+ 和 Tk 8.6+，建议使用 [Python 官方发行版](https://www.python.org/downloads/)。完整解压后，Windows 双击 `Start-Windows.cmd`，macOS 双击 `Start-Mac.command`。单独下载的 Mac 启动器使用本地签名，未经 Apple 公证。
+
+右上角可切换深色或浅色模式，重启后保留上次选择。赛前对阵卡展示双方模型、轮数、评委人数和评分权重。比赛中，青绿、珊瑚和金色分别标识正方、反方与评委。3.3 可继续使用 3.2 的模型预设和比赛记录。
 
 1. 打开「配置模型」，填写兼容 OpenAI Chat Completions 的接口、模型 ID 和 API Key。支持流式输出，接口不兼容时可关闭。
 2. 每位评委可独立配置或沿用正方、反方的整套配置。模型名称公开，按百分制均分决胜，票数仅供参考。
@@ -21,6 +23,7 @@
 
 | 版本 | 平台及下载 |
 | --- | --- |
+| 3.3 | [跨平台独立窗口](versions/DebateArena-3.3-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.3-macOS.zip?raw=true) |
 | 3.2 | [跨平台独立窗口](versions/DebateArena-3.2-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.2-macOS.zip?raw=true) |
 | 3.1 | [跨平台独立窗口](versions/DebateArena-3.1-Desktop.zip?raw=true) · [macOS 启动器](versions/DebateArena-3.1-macOS.zip?raw=true) |
 | 3.0 | [跨平台浏览器 API 版](versions/DebateArena-3.0-API.zip?raw=true) |
